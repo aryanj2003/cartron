@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from piper_sdk import C_PiperInterface_V2
 
 import threading
+import re
 
 class RobotService(robot_teleop_pb2_grpc.RobotServiceServicer):
     def __init__(self, piper_interface):
@@ -36,21 +37,48 @@ def main():
 
     parser = argparse.ArgumentParser(description="Piper Slave Arm gRPC Server")
     parser.add_argument("--can-port", default=None)
+    parser.add_argument(
+        "--can-bustype",
+        choices=["auto", "slcan", "gs_usb", "socketcan"],
+        default="auto",
+        help="CAN backend to use. On Windows, 'auto' selects slcan for COM ports and gs_usb otherwise.",
+    )
     parser.add_argument("--grpc-port", default="50051")
     args = parser.parse_args()
 
     is_windows = platform.system() == "Windows"
     if args.can_port is None:
-        args.can_port = "COM5" if is_windows else "can0"
+        args.can_port = "0" if is_windows else "can0"
 
-    print(f"Connecting to Slave Arm on {args.can_port}...")
+    can_bustype = args.can_bustype
+    if can_bustype == "auto":
+        if is_windows:
+            can_bustype = "slcan" if re.fullmatch(r"COM\d+", str(args.can_port), re.IGNORECASE) else "gs_usb"
+        else:
+            can_bustype = "socketcan"
+
+    print(f"Connecting to Slave Arm on {args.can_port} using {can_bustype}...")
     if is_windows:
-        piper = C_PiperInterface_V2(args.can_port, can_auto_init=False)
-        piper.CreateCanBus(args.can_port, bustype="slcan", expected_bitrate=1000000)
+        judge_flag = can_bustype != "gs_usb"
+        piper = C_PiperInterface_V2(
+            args.can_port,
+            can_auto_init=False,
+            judge_flag=judge_flag,
+            can_interface=can_bustype,
+        )
+        piper.CreateCanBus(
+            args.can_port,
+            bustype=can_bustype,
+            expected_bitrate=1000000,
+            judge_flag=judge_flag,
+        )
     else:
         piper = C_PiperInterface_V2(args.can_port)
 
-    piper.ConnectPort()
+    try:
+        piper.ConnectPort()
+    except Exception as e:
+        raise RuntimeError(f"Failed to connect CAN bus on {args.can_port} using {can_bustype}: {e}")
 
     # Start gRPC Server
     service = RobotService(piper)

@@ -110,17 +110,28 @@ class C_STD_CAN():
         if self.bus is not None:
             return self.CAN_STATUS.INIT_CAN_BUS_IS_EXIST
         try:
-            # For gs_usb, the channel is often an integer index
-            ch = self.channel_name
-            if self.bustype == "gs_usb" and isinstance(ch, str) and ch.isdigit():
-                ch = int(ch)
-            
-            self.bus = can.interface.Bus(channel=ch, bustype=self.bustype, bitrate=self.expected_bitrate)
+            ch = self._normalized_channel()
+            if self.bustype == "gs_usb":
+                self.bus = can.interface.Bus(
+                    interface="gs_usb",
+                    channel=ch,
+                    index=0 if isinstance(ch, int) else None,
+                    bitrate=self.expected_bitrate,
+                )
+            else:
+                self.bus = can.interface.Bus(channel=ch, bustype=self.bustype, bitrate=self.expected_bitrate)
             return self.CAN_STATUS.INIT_CAN_BUS_OPENED_SUCCESS
         except Exception as e:
             print(f"[C_STD_CAN] Init failed on {self.channel_name} (bustype={self.bustype}, bitrate={self.expected_bitrate}): {e}")
             self.bus = None
             return self.CAN_STATUS.INIT_CAN_BUS_OPENED_FAILED
+
+    def _normalized_channel(self):
+        """Match python-can's channel type expectations for each backend."""
+        ch = self.channel_name
+        if self.bustype == "gs_usb" and isinstance(ch, str) and ch.isdigit():
+            return int(ch)
+        return ch
 
     def Close(self):
         '''关闭can总线
@@ -194,7 +205,7 @@ class C_STD_CAN():
             data (_type_): _description_ Defaults to 8.
             is_extended_id_ (bool, optional): _description_. Defaults to False.
         '''
-        message = can.Message(channel=self.channel_name,
+        message = can.Message(channel=self._normalized_channel(),
                               arbitration_id=arbitration_id, 
                               data=data, 
                               dlc=dlc,

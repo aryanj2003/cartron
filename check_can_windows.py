@@ -4,9 +4,9 @@ import time
 def test_can():
     print('Searching for candleLight adapter...')
     try:
-        # candleLight adapters on Windows often work through python-can with the gs_usb interface
-        # or via a specific library. Let's try to list possible interfaces.
-        bus = can.interface.Bus(interface='gs_usb', index=0, bitrate=1000000)
+        # python-can 4.6.x expects an explicit "channel" for gs_usb.
+        # On Windows, channel 0 is typically the first candleLight adapter.
+        bus = can.interface.Bus(interface='gs_usb', channel=0, index=0, bitrate=1000000)
         print('Connected! Waiting for message...')
         msg = bus.recv(timeout=5)
         if msg:

@@ -329,6 +329,12 @@ class PiperBridgeNode:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((args.bind_ip, args.udp_port))
         self.sock.settimeout(0.1)
+        self._udp_rx_count = 0
+        self._last_udp_rx_time = 0.0
+        self._last_udp_wait_log = 0.0
+        self._last_grpc_error_log = 0.0
+        self._grpc_send_count = 0
+        self._last_grpc_ok_log = 0.0
 
         self.ik = PiperIK()
 
@@ -351,6 +357,9 @@ class PiperBridgeNode:
                 self._on_detected_object, 10)
             print("[bridge] ROS2 publishers initialized.")
             print("[bridge] Subscribed to /detected_object/position")
+        elif args.ros:
+            print("[bridge] WARNING: --ros was requested, but rclpy is not installed on this machine.")
+            print("[bridge] Continuing without ROS2 publishing.")
 
         # gRPC
         self.grpc_channel = None
@@ -557,11 +566,30 @@ class PiperBridgeNode:
                     rclpy.spin_once(self.ros_node, timeout_sec=0)
 
                 # Drain the socket buffer to get ONLY the latest packet
+                msg = None
+                while True:
+                    try:
+                        data, _addr = self.sock.recvfrom(65535)
+                        msg = json.loads(data.decode("utf-8"))
+                    except socket.timeout:
+                        break
+                    except json.JSONDecodeError:
+                        continue
 
                 if msg is None:
+                    now = time.time()
+                    if now - self._last_udp_wait_log > 2.0:
+                        self._last_udp_wait_log = now
+                        print("[bridge] Waiting for UDP controller packets on port 5005.")
+                        print("[bridge] Make sure `vr_udp_sender.py` is running on this Windows machine.")
                     # No new packet received in this tick, wait a bit
                     time.sleep(0.001)
                     continue
+
+                self._udp_rx_count += 1
+                self._last_udp_rx_time = time.time()
+                if self._udp_rx_count == 1:
+                    print("[bridge] First UDP controller packet received.")
 
                 controllers = msg.get("controllers", {})
                 ctrl = controllers.get("right") or controllers.get("left")
@@ -736,8 +764,16 @@ class PiperBridgeNode:
                 )
                 # Physical network timeout
                 self.grpc_stub.SendJointState(request, timeout=0.05)
-            except Exception:
-                pass
+                self._grpc_send_count += 1
+                now = time.time()
+                if self._grpc_send_count == 1 or (now - self._last_grpc_ok_log) > 1.0:
+                    self._last_grpc_ok_log = now
+                    print(f"[bridge] gRPC commands sent={self._grpc_send_count}")
+            except Exception as e:
+                now = time.time()
+                if now - self._last_grpc_error_log > 2.0:
+                    self._last_grpc_error_log = now
+                    print(f"[bridge] gRPC send error: {e}")
             
             # After sending, we loop once more to see if fresh data 
             # arrived while we were busy. If not, we exit and clear 'busy'.
@@ -746,7 +782,7 @@ class PiperBridgeNode:
 # ─── Entry point ─────────────────────────────────────────────────────────────────
 
 def main():
-    parser = argparse.ArgumentParser(description="VR Piper Bridge — Analytical Jacobian IK")
+    parser = argparse.ArgumentParser(description="VR Piper Bridge - Analytical Jacobian IK")
     parser.add_argument("--bind-ip",   default="0.0.0.0")
     parser.add_argument("--udp-port",  type=int, default=5005)
     parser.add_argument("--ros",       action="store_true", help="Enable ROS2 publishing")
@@ -760,7 +796,7 @@ def main():
     parser.add_argument("--frame_id",  default="base_link")
     # IK tuning
     parser.add_argument("--ik-step",   type=float, default=0.5,
-                        help="IK step length α (default 0.5)")
+                        help="IK step length alpha (default 0.5)")
     parser.add_argument("--ik-iter",   type=int, default=25,
                         help="Max IK iterations per frame (default 25)")
     parser.add_argument("--ik-orientation", action="store_true",

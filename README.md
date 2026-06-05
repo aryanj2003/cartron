@@ -114,6 +114,24 @@ A graphical interface to control the robot, view status, and manage settings.
 
 👉 **[Full UI Documentation (Steps & Controls)](ui/README(EN).md)**
 
+### Windows CAN Check + Demo
+If you are running on Windows and want to verify the CAN adapter before sending motion commands, use the Windows demo runner.
+
+Check CAN only:
+```bash
+python piper_sdk/demo/V2/piper_demo_windows.py --port 0 --check-only
+```
+
+Check CAN, then send a wave demo to the arm:
+```bash
+python piper_sdk/demo/V2/piper_demo_windows.py --port 0 --demo wave
+```
+
+Notes:
+- Use `--port 0` for the first `gs_usb` / candleLight adapter.
+- Use a COM port such as `--port COM5` if your adapter is exposed through `slcan`.
+- The script stops before motion if it can open the adapter but does not receive robot feedback.
+
 ---
 
 ## 📂 Project Structure

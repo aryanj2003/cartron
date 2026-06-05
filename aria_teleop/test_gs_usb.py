@@ -3,8 +3,8 @@ import can
 def test_gs_usb():
     print("Testing GS_USB interface on Windows...")
     try:
-        # For gs_usb on Windows, channel is usually the serial number or index
-        bus = can.interface.Bus(interface='gs_usb', index=0, bitrate=1000000)
+        # python-can 4.6.x expects an explicit "channel" for gs_usb.
+        bus = can.interface.Bus(interface='gs_usb', channel=0, index=0, bitrate=1000000)
         print("SUCCESS: Connected to GS_USB!")
         msg = bus.recv(timeout=1.0)
         if msg:

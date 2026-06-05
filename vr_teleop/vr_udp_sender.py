@@ -118,6 +118,70 @@ def read_controller_inputs(vrsys, device_index: int) -> Tuple[float, float, Tupl
     return trigger, grip, joy_xy, pad_xy, buttons
 
 
+def device_class_name(dev_class: int) -> str:
+    mapping = {
+        openvr.TrackedDeviceClass_Invalid: "invalid",
+        openvr.TrackedDeviceClass_HMD: "hmd",
+        openvr.TrackedDeviceClass_Controller: "controller",
+        openvr.TrackedDeviceClass_GenericTracker: "tracker",
+        openvr.TrackedDeviceClass_TrackingReference: "base",
+        openvr.TrackedDeviceClass_DisplayRedirect: "display_redirect",
+    }
+    return mapping.get(dev_class, f"class_{dev_class}")
+
+
+def summarize_tracked_devices(vrsys, poses_array) -> str:
+    parts = []
+    for i in range(openvr.k_unMaxTrackedDeviceCount):
+        if not vrsys.isTrackedDeviceConnected(i):
+            continue
+        dev_class = vrsys.getTrackedDeviceClass(i)
+        pose = poses_array[i]
+        entry = f"{i}:{device_class_name(dev_class)}"
+        if dev_class == openvr.TrackedDeviceClass_Controller:
+            entry += f":role={get_role_from_index(vrsys, i)}"
+        entry += f":pose_valid={bool(pose.bPoseIsValid)}"
+        parts.append(entry)
+    return ", ".join(parts) if parts else "no tracked devices connected"
+
+
+def init_openvr_system():
+    runtime_installed = openvr.isRuntimeInstalled()
+    hmd_present = openvr.isHmdPresent()
+
+    try:
+        openvr.init(openvr.VRApplication_Background)
+        return openvr.VRSystem()
+    except openvr.error_code.InitError as exc:
+        error_name = exc.__class__.__name__
+
+        if error_name == "InitError_Init_HmdNotFound":
+            print("ERROR: SteamVR runtime is installed, but no headset is currently detected.")
+            if not runtime_installed:
+                print("OpenVR runtime check also reports that SteamVR is not installed correctly.")
+            if not hmd_present:
+                print("OpenVR preflight check reports `isHmdPresent() == False`.")
+            print("")
+            print("What to check:")
+            print("  1. Start SteamVR before running this script.")
+            print("  2. Confirm the headset shows as connected and tracked inside SteamVR.")
+            print("  3. If you are using a Quest-class headset, connect it through Steam Link, Air Link, or Link cable first.")
+            print("  4. Power on the controllers after the headset is visible in SteamVR.")
+            print("")
+            print("If you intend to run without a physical headset, SteamVR needs a separate headless/null-driver setup.")
+            sys.exit(2)
+        if error_name == "InitError_Init_NoLogPath":
+            print("ERROR: OpenVR could not open its Steam log file.")
+            print("")
+            print("What to check:")
+            print("  1. Start Steam once normally so its log directories are initialized.")
+            print("  2. Confirm Steam is installed at `C:\\Program Files (x86)\\Steam` and can write to its `logs` folder.")
+            print("  3. If Steam was installed by another admin account, run PowerShell as the same user who owns that install.")
+            print("  4. Re-run this script after SteamVR launches successfully at least once.")
+            sys.exit(2)
+        raise
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ip", default="127.0.0.1", help="Receiver IP (Ubuntu/Windows)")
@@ -130,11 +194,11 @@ def main():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     # Init OpenVR
-    openvr.init(openvr.VRApplication_Background)
-    vrsys = openvr.VRSystem()
+    vrsys = init_openvr_system()
 
     t0 = time.perf_counter()
     last_print = t0
+    last_diag = t0
     sent = 0
 
     period = 1.0 / max(1e-6, args.hz)
@@ -142,6 +206,8 @@ def main():
     # Pre-allocate pose array for getDeviceToAbsoluteTrackingPose
     poses_t = openvr.TrackedDevicePose_t * openvr.k_unMaxTrackedDeviceCount
     poses_array = poses_t()
+
+    vr_initialized = True
 
     try:
         while True:
@@ -212,6 +278,9 @@ def main():
                 roles = list(payload["controllers"].keys())
                 print(f"[sender] sent={sent} roles={roles} target_hz={args.hz}")
                 last_print = now
+                if not roles and (now - last_diag) >= 3.0:
+                    print(f"[sender] SteamVR devices: {summarize_tracked_devices(vrsys, poses_array)}")
+                    last_diag = now
 
             # rate control
             elapsed = time.perf_counter() - loop_start
@@ -222,7 +291,8 @@ def main():
     except KeyboardInterrupt:
         print("\n[sender] Ctrl+C received, exiting.")
     finally:
-        openvr.shutdown()
+        if vr_initialized:
+            openvr.shutdown()
 
 
 if __name__ == "__main__":

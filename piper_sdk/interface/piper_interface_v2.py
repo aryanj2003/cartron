@@ -581,7 +581,11 @@ class C_PiperInterface_V2():
         '''
         try:
             self.__arm_can=C_STD_CAN(can_name, bustype, expected_bitrate, judge_flag, False, self.ParseCANFrame)
-            self.__arm_can.Init()
+            init_status = self.__arm_can.Init()
+            if init_status != self.__arm_can.CAN_STATUS.INIT_CAN_BUS_OPENED_SUCCESS:
+                raise ConnectionError(
+                    f"CAN init failed on {can_name} using {bustype}: {init_status}"
+                )
         except Exception as e:
             self.logger.error(e)
             raise ConnectionError("['%s' CreateCanBus ERROR Interface: %s]" % (can_name, bustype))
@@ -610,9 +614,15 @@ class C_PiperInterface_V2():
                 if self.__arm_can:
                     self.__arm_can.expected_bitrate = bitrate
                 init_status = self.__arm_can.Init()
+                if init_status not in (
+                    self.__arm_can.CAN_STATUS.INIT_CAN_BUS_OPENED_SUCCESS,
+                    self.__arm_can.CAN_STATUS.INIT_CAN_BUS_IS_EXIST,
+                ):
+                    raise ConnectionError(f"CAN init failed: {init_status}")
             except Exception as e:
                 # self.__arm_can = None
                 self.logger.error("[ConnectPort] can bus create: %s", e)
+                raise
             self.logger.info("[ConnectPort] init_status: %s", init_status)
         # 检查线程是否开启
         with self.__lock:
